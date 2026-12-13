@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Inside the black box: a hands-on introduction to LIME | Senda Laataoui</title>
+<meta name="description" content="Notes from my explainable AI workshop at IMSET: why opaque models are risky, how LIME explains an image prediction in four steps, and a notebook to run it on ResNet50.">
+<meta property="og:title" content="Inside the black box: a hands-on introduction to LIME">
+<meta property="og:description" content="Why a 98% confident prediction can hide 100% wrong reasoning, and how LIME shows what a model actually looks at.">
+<meta property="og:type" content="article">
+<meta property="og:image" content="https://laataouisenda.github.io/assets/og-lime-workshop.png">
+<meta name="twitter:card" content="summary_large_image">
+<link href="https://fonts.googleapis.com/css2?family=Courier+Prime:ital,wght@0,400;0,700;1,400&display=swap" rel="stylesheet">
+<link rel="icon" type="image/svg+xml" href="../assets/favicon.svg">
+<link rel="icon" type="image/png" sizes="48x48" href="../assets/favicon-48.png">
+<link rel="apple-touch-icon" href="../assets/apple-touch-icon.png">
+<link rel="stylesheet" href="../assets/post.css">
+<script>try{var t=localStorage.getItem("theme");if(t)document.documentElement.setAttribute("data-theme",t)}catch(e){}</script>
+
+<script async src="https://www.googletagmanager.com/gtag/js?id=G-JTFGN2679E"></script>
+<script>
+  window.dataLayer = window.dataLayer || [];
+  function gtag(){dataLayer.push(arguments);}
+  gtag('js', new Date());
+  gtag('config', 'G-JTFGN2679E');
+</script>
+
+</head>
+<body>
+<div class="wrap">
+<div class="top">
+  <img src="../assets/favicon.svg" alt="">
+  <a class="back" href="../index.html">&larr; Senda Laataoui</a>
+</div>
+<h1>Inside the black box: a hands-on introduction to LIME</h1>
+<div class="date">December 2026</div>
+
+<blockquote>A model can be 98% confident and still be right for the wrong reason. This note walks through the workshop I ran at IMSET on explainable AI: why opacity is a problem, and how LIME shows what an image classifier actually looks at, in four steps, with a notebook you can run yourself.</blockquote>
+
+<p>I gave this workshop on 12 May 2026 at IMSET Sousse, as a 90-minute session for around 50 students: concepts first, then a live notebook on Google Colab. This is the written version. The figures come from the workshop slides, so their labels are in French. They are illustrations made for teaching, and the numbers on them are illustrative, not measured results.</p>
+
+<h2>1. The opacity paradox</h2>
+<p>With a modern deep network we know exactly what goes in and what comes out. Between the two sit millions of parameters that nobody can read. That is acceptable when the model recommends a song. It is much less acceptable when the input is a loan application, an MRI, a CV, or a camera feed in a braking car.</p>
+
+<figure>
+  <img src="../assets/lime-workshop/fig1-opacity.jpg" alt="Four use cases (bank loan refusal, MRI diagnosis, CV selection, autonomous braking) feeding a black box that outputs a prediction with 98% certainty" loading="lazy">
+  <figcaption>Figure 1. The opacity paradox: high-stakes inputs, a black box, and a confident output. The slide asks: do you blindly trust a system that cannot explain itself?</figcaption>
+</figure>
+
+<h2>2. Right answer, wrong reason</h2>
+<p>Confidence is not correctness, and it says nothing about reasoning. Suppose a classifier learned that a red background means "cat" because the training photos of cats happened to have red backgrounds. It will score 98% on those photos, and its reasoning is entirely wrong.</p>
+
+<figure>
+  <img src="../assets/lime-workshop/fig2-illusion.jpg" alt="Inputs go into a black box; the output shows a cat on a red background classified as cat at 98% and a cat on a green background classified as dog at 74%" loading="lazy">
+  <figcaption>Figure 2. The trap: the model learned "red background = cat" from biased training data. A high score can hide a reasoning that is wrong.</figcaption>
+</figure>
+
+<p>I used a second demo in the session, the thermos on the beach. The model predicts "parasol" with 70% confidence. Without an explanation tool, the model just looks incompetent. With one, we see the real cause: it associated sand with parasol and ignored the central object.</p>
+
+<figure>
+  <img src="../assets/lime-workshop/fig3-thermos.jpg" alt="A thermos on a beach predicted as parasol (70%), next to an explanation map where sand and sky are positive influence and the thermos itself is marked as ignored" loading="lazy">
+  <figcaption>Figure 3. The thermos on the beach. Left: the prediction. Right: the explanation shows sand and sky pushing the prediction up, while the object itself is ignored.</figcaption>
+</figure>
+
+<h2>3. When the unexplained becomes dangerous</h2>
+<p>These are not toy problems. Three well-known cases, all driven by biased data and not caught early because nobody could see the reasoning:</p>
+<ul>
+  <li><strong>2015, Google Photos.</strong> The image tagger labelled photos of Black people as gorillas.</li>
+  <li><strong>2018, Amazon recruiting.</strong> A CV screening tool was scrapped after it was found to systematically penalise women.</li>
+  <li><strong>Healthcare risk scoring.</strong> A widely used US algorithm underestimated the needs of Black patients, because it used past healthcare spending as a proxy for health needs (Obermeyer et al., <em>Science</em>, 2019).</li>
+</ul>
+<p>Regulation is catching up. Article 86 of the EU AI Act gives people affected by a decision based on the output of certain high-risk AI systems (those listed in Annex III) the right to a clear and meaningful explanation when the decision significantly affects them. Its scope is narrower than "any automated decision", and its application date has been the subject of the Digital Omnibus discussions, so check the current timetable before relying on it. The text is on the <a href="https://ai-act-service-desk.ec.europa.eu/en/ai-act/article-86">European Commission AI Act Service Desk</a>.</p>
+
+<h2>4. The landscape of XAI methods</h2>
+<p>Explainability methods fall into three broad families.</p>
+
+<div class="tbl">
+<table>
+  <thead>
+    <tr><th>Family</th><th>Mechanism</th><th>Standard tools</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>Perturbation</td><td>Modify the input slightly and observe how the prediction reacts</td><td>LIME, SHAP</td></tr>
+    <tr><td>Gradient</td><td>Analyse derivatives of the output with respect to pixels or features</td><td>Grad-CAM, saliency maps</td></tr>
+    <tr><td>Counterfactual</td><td>Find the smallest change that flips the decision</td><td>DiCE, Alibi</td></tr>
+  </tbody>
+</table>
+</div>
+
+<p>The workshop focused on the perturbation family, and on its most approachable member.</p>
+
+<h2>5. LIME in one paragraph</h2>
+<p>LIME stands for <em>Local Interpretable Model-agnostic Explanations</em> (Ribeiro, Singh and Guestrin, KDD 2016). The idea is to stop trying to understand the whole model. Instead, pick one prediction, probe the model around that single input, and fit a small, simple model that mimics the black box in that neighbourhood only. The simple model is readable, so it explains the one decision.</p>
+<p>Four properties made it a good fit for a teaching session:</p>
+<ul>
+  <li><strong>Model-agnostic.</strong> It only needs a function that returns predictions, so it works with a neural network, a random forest or a third-party API.</li>
+  <li><strong>Versatile.</strong> It handles images, text and tabular data.</li>
+  <li><strong>Easy.</strong> <code>pip install lime</code> is the whole setup.</li>
+  <li><strong>Intuitive.</strong> The output is a heatmap, with no advanced maths needed to read it.</li>
+</ul>
+
+<h2>6. How LIME explains an image, in four steps</h2>
+
+<h3>Step 1: cut the image into super-pixels</h3>
+<p>LIME does not look at the image pixel by pixel. It groups pixels into visually coherent regions called super-pixels (by default with the quickshift algorithm from scikit-image). This shrinks the problem from tens of thousands of pixels to a few dozen regions, and it gives features a human can name: an ear, an eye, a patch of sky.</p>
+
+<figure>
+  <img src="../assets/lime-workshop/fig4-superpixels.jpg" alt="A photo of a cat progressively fragmented into labelled super-pixel regions SP1, SP2 and SP3, with the two reasons for doing so listed on the right" loading="lazy">
+  <figcaption>Figure 4. Super-pixels reduce the dimension massively and create features a human can understand.</figcaption>
+</figure>
+
+<h3>Step 2: perturb and ask the model</h3>
+<p>LIME then generates many altered copies of the image, each with a random subset of super-pixels switched off (hidden with a fill colour). Each copy goes through the original model, and we record how the score for the class of interest moves. In Figure 5, hiding the whole cat drops the score to 31%, while a version that keeps the ears visible still scores 84%.</p>
+
+<figure>
+  <img src="../assets/lime-workshop/fig5-perturbation.jpg" alt="One segmented cat image producing three perturbed versions with different regions blacked out, each with a different cat probability gauge: 84%, 31% and 67%" loading="lazy">
+  <figcaption>Figure 5. Hundreds of perturbed versions, one prediction score each. The probabilities shown are illustrative.</figcaption>
+</figure>
+
+<h3>Steps 3 and 4: fit a local linear model, read the heatmap</h3>
+<p>Now we have a small dataset: for each perturbed image, which super-pixels were on, and what score the model gave. LIME fits a simple weighted linear model on it, giving more weight to copies that stay close to the original image. Each super-pixel gets a coefficient. A positive weight means the region supports the prediction, a negative one means it works against it. Painting those weights back onto the image gives the heatmap.</p>
+
+<figure>
+  <img src="../assets/lime-workshop/fig6-weights-heatmap.jpg" alt="A table of super-pixel weights (ears +0.42, eyes +0.38, background -0.15) flowing into a heatmap of the cat where positive regions are green and negative regions are red" loading="lazy">
+  <figcaption>Figure 6. Weights per super-pixel become a heatmap: green regions push towards the predicted class, red regions push against it. The weights shown are illustrative.</figcaption>
+</figure>
+
+<h2>7. What a healthy explanation looks like</h2>
+<p>Before hunting for failures, it helps to see what a model that reasons correctly looks like. Here the prediction is "Egyptian cat" at 98%, and the green regions sit on the pointed ears, the eyes and the whiskers: exactly where a person would look.</p>
+
+<figure>
+  <img src="../assets/lime-workshop/fig7-good-reasoning.jpg" alt="A photo of a tabby cat predicted as Egyptian cat (98%), next to its heatmap with green highlighting on the ears, eyes and whiskers" loading="lazy">
+  <figcaption>Figure 7. A reliable model: the explanation matches what a human would look at, so confidence is earned.</figcaption>
+</figure>
+
+<h2>8. Try it yourself</h2>
+<p>The lab runs on Google Colab, so nothing needs installing locally. The notebook and the test photo are on <a href="https://github.com/laataouisenda/lime-workshop">GitHub</a>, and you can <a href="https://colab.research.google.com/github/laataouisenda/lime-workshop/blob/main/LIME_workshop.ipynb">open it directly in Colab</a>. The notebook comments are in French.</p>
+<p>It follows the same four steps as above:</p>
+<ol>
+  <li>Load a pre-trained ResNet50 (1000 ImageNet classes) and one photo.</li>
+  <li>Print the model's top predictions: this is the black box's answer.</li>
+  <li>Call LIME on that single image with 1000 perturbed samples.</li>
+  <li>Plot the heatmap: green regions support the prediction, red regions work against it.</li>
+</ol>
+<p>One practical warning from the session: ResNet50 only knows its 1000 ImageNet classes. If you test it on something outside that vocabulary, the wrong answer is a limit of the label set, not necessarily a bias in the model.</p>
+
+<h2>9. Caveats</h2>
+<p>LIME is a good first look, not a proof. Keep these limits in mind when you read a heatmap:</p>
+<ul>
+  <li>It is <strong>local</strong>. It explains one prediction and says nothing certain about the model as a whole.</li>
+  <li>It is <strong>random</strong>. Perturbations are sampled, so two runs can give slightly different explanations unless you fix the random seed.</li>
+  <li>It depends on <strong>how you segment</strong>. Different super-pixels can give a different picture of the same decision.</li>
+  <li>It is a <strong>surrogate</strong>. The heatmap describes a simple model fitted around the input, so it is an approximation of the black box, not the black box itself.</li>
+</ul>
+
+<h2>Takeaways</h2>
+<ol>
+  <li>High confidence does not mean correct reasoning.</li>
+  <li>Opaque models fail quietly, and in high-stakes domains the cost falls on people.</li>
+  <li>LIME probes one prediction by perturbing the input and fitting a small linear model around it.</li>
+  <li>Read the heatmap against common sense: if the model looks where a human would look, trust grows. If not, you found a bug in the data.</li>
+</ol>
+
+<h2>References</h2>
+<ul>
+  <li>M. T. Ribeiro, S. Singh, C. Guestrin. "Why Should I Trust You?": Explaining the Predictions of Any Classifier. KDD 2016.</li>
+  <li>Z. Obermeyer, B. Powers, C. Vogeli, S. Mullainathan. Dissecting racial bias in an algorithm used to manage the health of populations. <em>Science</em>, 2019.</li>
+  <li>Regulation (EU) 2024/1689 (AI Act), Article 86: right to explanation of individual decision-making.</li>
+  <li><a href="https://github.com/marcotcr/lime">LIME library</a> by the authors of the paper.</li>
+</ul>
+
+<div class="sign">
+  <img src="../assets/favicon.svg" alt="">
+  <span>Senda Laataoui &middot; <a href="../index.html">more work</a> &middot; <a href="https://www.linkedin.com/in/senda-laataoui">LinkedIn</a></span>
+</div>
+
+</div>
+<script src="../assets/signature.js" defer></script>
+</body>
+</html>
